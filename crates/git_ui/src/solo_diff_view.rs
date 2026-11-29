@@ -38,13 +38,13 @@ use workspace::{
 };
 
 pub struct SoloDiffView {
-    repository: Entity<Repository>,
+    pub(crate) repository: Entity<Repository>,
     repository_id: RepositoryId,
-    repo_path: RepoPath,
-    buffer: Entity<Buffer>,
+    pub(crate) repo_path: RepoPath,
+    pub(crate) buffer: Entity<Buffer>,
     diff: Entity<buffer_diff::BufferDiff>,
-    editor: Entity<SplittableEditor>,
-    workspace: WeakEntity<Workspace>,
+    pub(crate) editor: Entity<SplittableEditor>,
+    pub(crate) workspace: WeakEntity<Workspace>,
     showing_full_file: bool,
     _settings_subscription: Subscription,
 }
@@ -550,8 +550,14 @@ impl Item for SoloDiffView {
 }
 
 impl Render for SoloDiffView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        self.editor.clone()
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .key_context("SoloDiff")
+            .on_action(cx.listener(|this, _: &editor::actions::OpenExcerpts, window, cx| {
+                this.open_source_file(window, cx);
+            }))
+            .child(self.editor.clone())
     }
 }
 
@@ -641,6 +647,7 @@ impl Render for SoloDiffStyleToolbar {
                     })),
             )
             .child(DiffStyleControls::new(editor_entity))
+            .child(crate::jetbrains::solo_diff_jump_to_source_button(&solo_diff, cx))
             .child(Divider::vertical().mr_1())
             .when_some(
                 show_status_icon.then_some(status).flatten(),

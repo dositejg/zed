@@ -167,8 +167,8 @@ impl DiffHunkRenderer for UnstagedDiffHunkRenderer {
 }
 
 pub struct UnstagedDiff {
-    diff: Entity<DiffMultibuffer>,
-    project: Entity<Project>,
+    pub(crate) diff: Entity<DiffMultibuffer>,
+    pub(crate) project: Entity<Project>,
     workspace: WeakEntity<Workspace>,
     _diff_event_subscription: Subscription,
 }
@@ -756,7 +756,14 @@ impl Render for UnstagedDiffToolbar {
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.dispatch_action(&GoToHunk, window, cx)
                             })),
-                    ),
+                    )
+                    .child(crate::jetbrains::diff_multibuffer_jump_to_source_button(
+                        "unstaged-diff-jump-to-source",
+                        &unstaged_diff.read(cx).diff,
+                        &unstaged_diff.read(cx).project,
+                        &focus_handle,
+                        cx,
+                    )),
             )
             .child(Divider::vertical())
             .child(

@@ -66,9 +66,9 @@ actions!(
 pub(crate) struct DeployBranchDiff;
 
 pub struct ProjectDiff {
-    project: Entity<Project>,
+    pub(crate) project: Entity<Project>,
     workspace: WeakEntity<Workspace>,
-    diff: Entity<DiffMultibuffer>,
+    pub(crate) diff: Entity<DiffMultibuffer>,
     _diff_event_subscription: Subscription,
     _diff_observation: Subscription,
 }
@@ -836,7 +836,14 @@ impl Render for ProjectDiffToolbar {
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.dispatch_action(&GoToHunk, window, cx)
                             })),
-                    ),
+                    )
+                    .child(crate::jetbrains::diff_multibuffer_jump_to_source_button(
+                        "project-diff-jump-to-source",
+                        &project_diff.read(cx).diff,
+                        &project_diff.read(cx).project,
+                        &focus_handle,
+                        cx,
+                    )),
             )
             .child(Divider::vertical())
             .child(

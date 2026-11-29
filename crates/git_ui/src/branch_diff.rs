@@ -47,8 +47,8 @@ use zed_actions::agent::ReviewBranchDiff;
 /// [`BranchDiffToolbar`]'s branch picker, which reloads without reconfiguring
 /// the editor (the merge styling is identical for every base ref).
 pub struct BranchDiff {
-    diff: Entity<DiffMultibuffer>,
-    project: Entity<Project>,
+    pub(crate) diff: Entity<DiffMultibuffer>,
+    pub(crate) project: Entity<Project>,
     workspace: WeakEntity<Workspace>,
     _diff_event_subscription: Subscription,
 }
@@ -808,6 +808,14 @@ impl Render for BranchDiffToolbar {
                 ))
             })
             .child(Divider::vertical().ml_1())
+            .child(crate::jetbrains::diff_multibuffer_jump_to_source_button(
+                "branch-diff-jump-to-source",
+                &branch_diff.read(cx).diff,
+                &branch_diff.read(cx).project,
+                &focus_handle,
+                cx,
+            ))
+            .child(Divider::vertical())
             .child(
                 PopoverMenu::new("branch-diff-base-branch-picker")
                     .menu(move |window, cx| {

@@ -30,6 +30,11 @@ Reference map for WebStorm-parity features, upstream seams, settled decisions, a
 ### 5. Git Backend Helpers
 - **Files**: `crates/git/src/repository.rs`, `crates/fs/src/fake_git_repo.rs`.
 
+### 6. Diff Viewer "Jump to Source" Button
+- **Implementation & tests**: `crates/git_ui/src/jetbrains.rs`, `crates/git_ui_core/src/file_diff_view/jetbrains.rs`
+- **Upstream seams**: `crates/git_ui/src/solo_diff_view.rs`, `crates/git_ui/src/commit_view.rs`, `crates/git_ui/src/project_diff.rs`, `crates/git_ui/src/unstaged_diff.rs`, `crates/git_ui/src/staged_diff.rs`, `crates/git_ui/src/branch_diff.rs`, `crates/git_ui_core/src/file_diff_view.rs`, `assets/keymaps/linux/jetbrains.json`, `assets/keymaps/macos/jetbrains.json`.
+- **Behavior**: Adds a toolbar `IconName::FileCode` button ("Jump to Source", bound to `F4` on Linux/macOS and `Cmd+Down` on macOS) across all file/project/commit/staged/unstaged/branch diff views, opening the editable working-tree file at the current cursor line (with LHS-to-RHS line translation in split view).
+
 ## Verified Path & Import Gotchas
 - **Keymaps**: `assets/keymaps/linux/jetbrains.json` and `assets/keymaps/macos/jetbrains.json` (there is no root `assets/keymaps/jetbrains.json`).
 - **`IconName`**: `crates/icons/src/icons.rs` (not `crates/ui`).

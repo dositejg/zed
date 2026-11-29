@@ -1,5 +1,7 @@
 //! FileDiffView provides a UI for displaying differences between two buffers.
 
+mod jetbrains;
+
 use anyhow::Result;
 use buffer_diff::BufferDiff;
 use editor::{
@@ -31,9 +33,9 @@ use workspace::{
 };
 
 pub struct FileDiffView {
-    editor: Entity<SplittableEditor>,
+    pub(super) editor: Entity<SplittableEditor>,
     old_buffer: Entity<Buffer>,
-    new_buffer: Entity<Buffer>,
+    pub(super) new_buffer: Entity<Buffer>,
     buffer_changes_tx: watch::Sender<()>,
     _recalculate_diff_task: Task<Result<()>>,
 }
@@ -406,8 +408,14 @@ impl Item for FileDiffView {
 }
 
 impl Render for FileDiffView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        self.editor.clone()
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .key_context("FileDiff")
+            .on_action(cx.listener(|this, _: &editor::actions::OpenExcerpts, window, cx| {
+                this.open_source_file(window, cx);
+            }))
+            .child(self.editor.clone())
     }
 }
 
@@ -458,6 +466,7 @@ impl Render for FileDiffStyleToolbar {
             .pl_0p5()
             .gap_1()
             .child(DiffStyleControls::new(editor))
+            .child(jetbrains::file_diff_jump_to_source_button(&file_diff, cx))
             .into_any_element()
     }
 }

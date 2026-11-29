@@ -226,4 +226,16 @@
       "ctrl-k": null,
     },
   },
+  {
+    "context": "(GitDiff || SoloDiff || FileDiff) > Editor",
+    "bindings": {
+      "f4": "editor::OpenExcerpts",
+    },
+  },
+  {
+    "context": "(CommitDiff || StashDiff) > Editor",
+    "bindings": {
+      "f4": "git::OpenFileAtHead",
+    },
+  },
 ]

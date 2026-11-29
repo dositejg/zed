@@ -93,9 +93,9 @@ impl DiffHunkRenderer for StagedDiffHunkRenderer {
 /// [`DiffMultibuffer`] over [`DiffBase::Staged`] and delegates the [`Item`]
 /// surface to it.
 pub struct StagedDiff {
-    diff: Entity<DiffMultibuffer>,
-    project: Entity<Project>,
-    workspace: WeakEntity<Workspace>,
+    pub(crate) diff: Entity<DiffMultibuffer>,
+    pub(crate) project: Entity<Project>,
+    pub(crate) workspace: WeakEntity<Workspace>,
     _diff_event_subscription: Subscription,
 }
 
@@ -630,7 +630,12 @@ impl Render for StagedDiffToolbar {
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.dispatch_action(&GoToHunk, window, cx)
                             })),
-                    ),
+                    )
+                    .child(crate::jetbrains::staged_diff_jump_to_source_button(
+                        &staged_diff,
+                        &focus_handle,
+                        cx,
+                    )),
             )
             .child(Divider::vertical())
             .child(

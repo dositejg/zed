@@ -77,18 +77,18 @@ pub fn init(cx: &mut App) {
 
 pub struct CommitView {
     commit: CommitDetails,
-    editor: Entity<SplittableEditor>,
+    pub(crate) editor: Entity<SplittableEditor>,
     message: Entity<Markdown>,
     message_expanded: bool,
     message_scroll_handle: ScrollHandle,
     stash: Option<usize>,
     multibuffer: Entity<MultiBuffer>,
-    repository: Entity<Repository>,
-    project: Entity<Project>,
-    workspace: WeakEntity<Workspace>,
+    pub(crate) repository: Entity<Repository>,
+    pub(crate) project: Entity<Project>,
+    pub(crate) workspace: WeakEntity<Workspace>,
     remote: Option<GitRemote>,
     is_shallow_boundary: bool,
-    file_filter: Option<RepoPath>,
+    pub(crate) file_filter: Option<RepoPath>,
     reveal_file: Option<RepoPath>,
     _load_diff_task: Task<Result<()>>,
 }
@@ -302,7 +302,7 @@ impl CommitView {
             .detach();
     }
 
-    fn new(
+    pub(crate) fn new(
         commit: CommitDetails,
         commit_diff: CommitDiff,
         repository: Entity<Repository>,
@@ -838,17 +838,7 @@ impl CommitView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(file) = self
-            .editor
-            .read(cx)
-            .focused_editor()
-            .read(cx)
-            .active_buffer(cx)
-            .and_then(|buffer| buffer.read(cx).file().cloned())
-        else {
-            return;
-        };
-        self.open_file_at_head(&file, window, cx);
+        self.open_source_file_at_head(window, cx);
     }
 
     fn render_header(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1603,6 +1593,7 @@ impl Render for CommitViewToolbar {
                         .child(Divider::vertical()),
                 )
             })
+            .child(crate::jetbrains::commit_view_jump_to_source_button(&commit_view, cx))
             .child(
                 IconButton::new("buffer-search", IconName::MagnifyingGlass)
                     .icon_size(IconSize::Small)
