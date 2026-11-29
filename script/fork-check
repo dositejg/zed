@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+diff_only=false
+extra_crates=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --diff-only)
+      diff_only=true
+      shift
+      ;;
+    -p|--package)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing crate name after $1" >&2
+        exit 2
+      fi
+      extra_crates+=("-p" "$2")
+      shift 2
+      ;;
+    *)
+      echo "Usage: script/fork-check [--diff-only] [-p <crate> ...]" >&2
+      exit 2
+      ;;
+  esac
+done
+
+print_diff_footprint() {
+  if ! git rev-parse --verify upstream/main >/dev/null 2>&1; then
+    echo "Skipping upstream diff footprint: ref 'upstream/main' not found."
+    return 0
+  fi
+
+  local changed_files
+  changed_files="$(git diff --name-only upstream/main..HEAD)"
+  if [[ -z "$changed_files" ]]; then
+    echo "No committed differences vs upstream/main."
+    return 0
+  fi
+
+  local isolated=()
+  local upstream_touched=()
+
+  while IFS= read -r file; do
+    [[ -z "$file" ]] && continue
+    case "$file" in
+      */jetbrains.rs|*/jetbrains/*|GEMINI.md|FORK_STANDARDS.md|docs/fork/*|script/fork-check|.agents/skills/upstream-sync/*)
+        isolated+=("$file")
+        ;;
+      *)
+        upstream_touched+=("$file")
+        ;;
+    esac
+  done <<< "$changed_files"
+
+  echo "=== Fork Diff Footprint vs upstream/main ==="
+  echo "Isolated fork files (${#isolated[@]}):"
+  for file in "${isolated[@]}"; do
+    echo "  + $file"
+  done
+  echo "Upstream-owned files touched (${#upstream_touched[@]}):"
+  for file in "${upstream_touched[@]}"; do
+    echo "  ~ $file"
+  done
+}
+
+if [[ "$diff_only" == false ]]; then
+  keymaps_changed=false
+  if git rev-parse --verify upstream/main >/dev/null 2>&1; then
+    if [[ -n "$(git diff --name-only upstream/main..HEAD -- assets/keymaps/)" ]]; then
+      keymaps_changed=true
+    fi
+  fi
+  if [[ -n "$(git status --porcelain -- assets/keymaps/)" ]]; then
+    keymaps_changed=true
+  fi
+
+  if [[ "$keymaps_changed" == true ]]; then
+    echo "Running ./script/check-keymaps..."
+    ./script/check-keymaps
+  fi
+
+  echo "Running cargo check -p zed -p cli ${extra_crates[*]}..."
+  cargo check -p zed -p cli "${extra_crates[@]}"
+fi
+
+print_diff_footprint
