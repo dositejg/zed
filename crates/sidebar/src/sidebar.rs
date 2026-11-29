@@ -40,6 +40,7 @@ use menu::{
 };
 use notifications::status_toast::StatusToast;
 use platform_title_bar::{SidebarWindowControls, TitleBarSettings, apply_title_bar_insets};
+use project::project_settings::ProjectSettings;
 use project::{AgentId, AgentRegistryStore, Event as ProjectEvent, WorktreeId};
 use recent_projects::sidebar_recent_projects::SidebarRecentProjects;
 use remote::RemoteConnectionOptions;
@@ -72,6 +73,7 @@ use workspace::{
 };
 
 use git_ui_core::worktree_labels::workspace_menu_worktree_labels;
+use git_ui_core::worktree_picker::WorktreePicker;
 use git_ui_core::worktree_service::{RemoteBranchName, worktree_create_targets};
 use zed_actions::editor::{MoveDown, MoveUp};
 use zed_actions::{CreateWorktree, NewWorktreeBranchTarget, OpenRecent};
@@ -223,19 +225,6 @@ enum ThreadEntryWorkspace {
         /// The project group this entry belongs to.
         project_group_key: ProjectGroupKey,
     },
-}
-
-impl ThreadEntryWorkspace {
-    fn is_remote(&self, cx: &App) -> bool {
-        match self {
-            ThreadEntryWorkspace::Open(workspace) => {
-                !workspace.read(cx).project().read(cx).is_local()
-            }
-            ThreadEntryWorkspace::Closed {
-                project_group_key, ..
-            } => project_group_key.host().is_some(),
-        }
-    }
 }
 
 /// If the title begins with a decorative prefix (such as a leading emoji,
@@ -802,6 +791,63 @@ fn defer_menu_dismissal(menu: &WeakEntity<ContextMenu>, window: &mut Window, cx:
     });
 }
 
+fn worktree_picker_workspace(
+    multi_workspace: &MultiWorkspace,
+    project_group_key: &ProjectGroupKey,
+    cx: &App,
+) -> Option<Entity<Workspace>> {
+    if !ProjectSettings::get_global(cx).git.enabled.status {
+        return None;
+    }
+    let has_worktree_picker = |workspace: &Entity<Workspace>| {
+        let project = workspace.read(cx).project().read(cx);
+        !project.is_via_collab()
+            && !project.is_disconnected(cx)
+            && project.active_repository(cx).is_some()
+    };
+    multi_workspace
+        .last_active_workspace_for_group(project_group_key, cx)
+        .filter(&has_worktree_picker)
+        .or_else(|| {
+            multi_workspace
+                .workspaces_for_project_group(project_group_key, cx)
+                .find(|workspace| has_worktree_picker(workspace))
+                .cloned()
+        })
+}
+
+fn open_worktree_picker(
+    multi_workspace: &WeakEntity<MultiWorkspace>,
+    project_group_key: &ProjectGroupKey,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(multi_workspace) = multi_workspace.upgrade() else {
+        return;
+    };
+    let Some(workspace) =
+        worktree_picker_workspace(multi_workspace.read(cx), project_group_key, cx)
+    else {
+        return;
+    };
+    multi_workspace.update(cx, |multi_workspace, cx| {
+        if multi_workspace.workspace() != &workspace {
+            multi_workspace.activate(workspace.clone(), None, window, cx);
+        }
+    });
+    workspace.update(cx, |workspace, cx| {
+        if workspace.active_modal::<WorktreePicker>(cx).is_some() {
+            workspace.hide_modal(window, cx);
+        }
+        let project = workspace.project().clone();
+        let workspace_handle = workspace.weak_handle();
+        let focused_dock = workspace.focused_dock_position(window, cx);
+        workspace.toggle_modal(window, cx, |window, cx| {
+            WorktreePicker::new_modal(project, workspace_handle, focused_dock, window, cx)
+        });
+    });
+}
+
 fn apply_worktree_label_mode(
     mut worktrees: Vec<ThreadItemWorktreeInfo>,
     mode: AgentThreadWorktreeLabel,
@@ -921,7 +967,6 @@ pub struct Sidebar {
     recent_projects_popover_handle: PopoverMenuHandle<SidebarRecentProjects>,
     project_header_menu_handles: HashMap<usize, PopoverMenuHandle<ContextMenu>>,
     project_header_new_thread_menu_handles: HashMap<usize, PopoverMenuHandle<ContextMenu>>,
-    project_header_menu_ix: Option<usize>,
     worktree_default_branches: HashMap<ProjectGroupKey, DefaultBranchCache>,
     _subscriptions: Vec<gpui::Subscription>,
     _draft_editor_observations: Vec<gpui::Subscription>,
@@ -1072,7 +1117,6 @@ impl Sidebar {
             recent_projects_popover_handle: PopoverMenuHandle::default(),
             project_header_menu_handles: HashMap::new(),
             project_header_new_thread_menu_handles: HashMap::new(),
-            project_header_menu_ix: None,
             worktree_default_branches: HashMap::new(),
             _subscriptions: Vec::new(),
             _draft_editor_observations: Vec::new(),
@@ -3053,11 +3097,7 @@ impl Sidebar {
             .on_open(Rc::new({
                 let this = this.clone();
                 move |_window, cx| {
-                    this.update(cx, |sidebar, cx| {
-                        sidebar.project_header_menu_ix = Some(ix);
-                        cx.notify();
-                    })
-                    .ok();
+                    this.update(cx, |_, cx| cx.notify()).ok();
                 }
             }))
             .menu(move |window, cx| {
@@ -3306,6 +3346,39 @@ impl Sidebar {
                                 );
                             }
 
+                            let shows_worktree_picker = multi_workspace
+                                .read_with(menu_cx, |multi_workspace, cx| {
+                                    worktree_picker_workspace(
+                                        multi_workspace,
+                                        &project_group_key,
+                                        cx,
+                                    )
+                                    .is_some()
+                                })
+                                .unwrap_or(false);
+                            if shows_worktree_picker {
+                                let multi_workspace = multi_workspace.clone();
+                                let project_group_key = project_group_key.clone();
+                                let weak_menu = weak_menu.clone();
+                                menu = menu.separator();
+                                menu = menu.entry("Switch Worktree…", None, move |window, cx| {
+                                    let multi_workspace = multi_workspace.clone();
+                                    let project_group_key = project_group_key.clone();
+                                    let weak_menu = weak_menu.clone();
+                                    window.defer(cx, move |window, cx| {
+                                        weak_menu.update(cx, |_, cx| cx.emit(DismissEvent)).ok();
+                                        window.defer(cx, move |window, cx| {
+                                            open_worktree_picker(
+                                                &multi_workspace,
+                                                &project_group_key,
+                                                window,
+                                                cx,
+                                            );
+                                        });
+                                    });
+                                });
+                            }
+
                             menu
                         };
 
@@ -3364,11 +3437,7 @@ impl Sidebar {
 
                 window
                     .subscribe(&menu, cx, move |_, _: &gpui::DismissEvent, _window, cx| {
-                        this.update(cx, |sidebar, cx| {
-                            sidebar.project_header_menu_ix = None;
-                            cx.notify();
-                        })
-                        .ok();
+                        this.update(cx, |_, cx| cx.notify()).ok();
                     })
                     .detach();
 
@@ -6450,8 +6519,6 @@ impl Sidebar {
             format_history_entry_timestamp(Self::thread_display_time(&thread.metadata)).into()
         };
 
-        let is_remote = thread.workspace.is_remote(cx);
-
         let worktrees = apply_worktree_label_mode(
             thread.worktrees.clone(),
             cx.flag_value::<AgentThreadWorktreeLabelFlag>(),
@@ -6475,7 +6542,6 @@ impl Sidebar {
                 this.icon_color(Color::Custom(cx.theme().colors().icon_muted.opacity(0.2)))
             })
             .status(thread.status)
-            .is_remote(is_remote)
             .when_some(icon_svg, |this, svg| {
                 this.custom_icon_from_external_svg(svg)
             })
@@ -6785,7 +6851,6 @@ impl Sidebar {
             terminal.worktrees.clone(),
             cx.flag_value::<AgentThreadWorktreeLabelFlag>(),
         );
-        let is_remote = terminal.workspace.is_remote(cx);
         let is_renaming =
             self.rename_target == Some(RenameTarget::Terminal(terminal.metadata.terminal_id));
         let rename_title_editor = is_renaming.then(|| self.render_rename_title_editor(cx));
@@ -6801,7 +6866,6 @@ impl Sidebar {
             .base_bg(sidebar_bg)
             .icon(IconName::Terminal)
             .when_some(icon_char, |this, icon_char| this.icon_char(icon_char))
-            .is_remote(is_remote)
             .worktrees(worktrees)
             .timestamp(timestamp)
             .notified(terminal.has_notification)
