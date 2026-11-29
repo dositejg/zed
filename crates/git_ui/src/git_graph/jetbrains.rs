@@ -209,7 +209,6 @@ impl JetBrainsGraphState {
         .detach();
 
         let details_split_state = cx.new(|_| SplitState {
-            left_ratio: DEFAULT_DETAILS_PANE_RATIO,
             visible_left_ratio: DEFAULT_DETAILS_PANE_RATIO,
         });
 
@@ -1855,7 +1854,10 @@ impl GitGraph {
         let head_branch_name = head_branch
             .as_ref()
             .map(|b| SharedString::from(b.name().to_string()));
-        let head_tracking_status = head_branch.as_ref().and_then(|b| b.tracking_status());
+        let head_tracking_status = head_branch
+            .as_ref()
+            .and_then(|branch| branch.upstream.as_ref())
+            .and_then(|upstream| upstream.tracking.status());
 
         let Some((local_tree, remote_tree, tags)) = self.jetbrains_branch_pane_data(filter_text)
         else {
@@ -2162,7 +2164,9 @@ impl GitGraph {
                                 )
                                 .when_some(
                                     branch
-                                        .tracking_status()
+                                        .upstream
+                                        .as_ref()
+                                        .and_then(|upstream| upstream.tracking.status())
                                         .and_then(render_tracking_status_indicator),
                                     |this, indicator| this.end_slot(indicator),
                                 )
