@@ -90,13 +90,13 @@ impl GitPanel {
 
         v_flex()
             .size_full()
-            .when(!self.commit_editor_expanded, |this| {
+            .when(!self.commit_editor_layout.is_expanded(), |this| {
                 this.child(self.render_jetbrains_tab_bar(cx))
                     .children(self.render_jetbrains_repo_bar(window, cx))
             })
             .map(|this| match self.active_tab {
                 GitPanelTab::Changes | GitPanelTab::History => this
-                    .when(!self.commit_editor_expanded, |this| {
+                    .when(!self.commit_editor_layout.is_expanded(), |this| {
                         this.children(self.render_jetbrains_toolbar(window, cx))
                             .map(|this| {
                                 if let Some(repo) = self.active_repository.clone()
@@ -328,7 +328,11 @@ impl GitPanel {
                         })
                         .child(div().child(branch_selector).min_w_0()),
                 )
-                .children(self.render_remote_button(cx)),
+                .children(self.render_remote_button(
+                    self.list_focus_handle.clone(),
+                    Some(self.list_dispatch_context(cx)),
+                    cx,
+                )),
         )
     }
 
@@ -337,7 +341,7 @@ impl GitPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        if matches!(self.git_access, Some(GitAccess::No)) {
+        if matches!(self.git_access, Some(Ok(GitAccess::No) | Err(_))) {
             return None;
         }
         self.active_repository.as_ref()?;
@@ -586,7 +590,7 @@ impl GitPanel {
             false
         };
 
-        let collapsed = self.commit_editor_collapsed;
+        let collapsed = self.commit_editor_layout.is_collapsed();
         let (can_commit, commit_tooltip) = self.configure_commit_button(cx);
         let commit_title = self.commit_button_title();
         let can_push = self.can_push_and_pull(cx);
@@ -601,7 +605,7 @@ impl GitPanel {
             }));
 
         let fill_editor_button = {
-            let (icon, label) = if self.commit_editor_expanded {
+            let (icon, label) = if self.commit_editor_layout.is_expanded() {
                 (IconName::Minimize, "Collapse Commit Editor")
             } else {
                 (IconName::Maximize, "Expand Commit Editor")
@@ -722,7 +726,7 @@ impl GitPanel {
         Some(
             v_flex()
                 .w_full()
-                .when(self.commit_editor_expanded, |this| this.flex_1().min_h_0())
+                .when(self.commit_editor_layout.is_expanded(), |this| this.flex_1().min_h_0())
                 .child(header_row)
                 .when(title_exceeds_limit, |this| {
                     this.child(
@@ -750,7 +754,7 @@ impl GitPanel {
                     panel_editor_container(window, cx)
                         .id("jetbrains-commit-editor-container")
                         .w_full()
-                        .when(self.commit_editor_expanded, |this| this.flex_1().min_h_0())
+                        .when(self.commit_editor_layout.is_expanded(), |this| this.flex_1().min_h_0())
                         .border_t_1()
                         .border_color(if title_exceeds_limit {
                             cx.theme().status().warning_border

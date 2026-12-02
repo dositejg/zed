@@ -93,7 +93,8 @@ impl SoloDiffView {
             .status_for_path(&self.repo_path)
             .is_some_and(|entry| entry.status.is_deleted());
         let deleted_on_disk = self
-            .buffer
+            .loaded_diff_buffer
+            .main_buffer
             .read(cx)
             .file()
             .is_some_and(|file| file.disk_state().is_deleted());
@@ -119,7 +120,7 @@ impl SoloDiffView {
             .read(cx)
             .repo_path_to_project_path(&self.repo_path, cx)
             .or_else(|| {
-                let file = self.buffer.read(cx).file()?;
+                let file = self.loaded_diff_buffer.main_buffer.read(cx).file()?;
                 Some(ProjectPath {
                     worktree_id: file.worktree_id(cx),
                     path: file.path().clone(),
@@ -314,7 +315,7 @@ mod tests {
     use multi_buffer::MultiBufferPoint;
     use project::{
         FakeFs, Fs as _,
-        git_store::{CommitDiff, CommitFile},
+        git_store::{CommitDiff, CommitFile, diff_buffer_list::DiffBase},
     };
     use serde_json::json;
     use settings::{DiffViewStyle, SettingsStore};
@@ -382,7 +383,14 @@ mod tests {
 
         let solo_diff = cx
             .update(|window, cx| {
-                SoloDiffView::open_or_focus(entry, repository, workspace.downgrade(), window, cx)
+                SoloDiffView::open_or_focus(
+                    entry,
+                    repository,
+                    DiffBase::Head,
+                    workspace.downgrade(),
+                    window,
+                    cx,
+                )
             })
             .await
             .unwrap();
@@ -459,7 +467,14 @@ mod tests {
 
         let solo_diff = cx
             .update(|window, cx| {
-                SoloDiffView::open_or_focus(entry, repository, workspace.downgrade(), window, cx)
+                SoloDiffView::open_or_focus(
+                    entry,
+                    repository,
+                    DiffBase::Head,
+                    workspace.downgrade(),
+                    window,
+                    cx,
+                )
             })
             .await
             .unwrap();
@@ -551,7 +566,14 @@ mod tests {
 
         let solo_diff = cx
             .update(|window, cx| {
-                SoloDiffView::open_or_focus(entry, repository, workspace.downgrade(), window, cx)
+                SoloDiffView::open_or_focus(
+                    entry,
+                    repository,
+                    DiffBase::Head,
+                    workspace.downgrade(),
+                    window,
+                    cx,
+                )
             })
             .await
             .unwrap();

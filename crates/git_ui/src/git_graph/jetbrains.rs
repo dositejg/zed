@@ -274,7 +274,9 @@ pub fn register(workspace: &mut Workspace, window: Option<&mut Window>, cx: &mut
         workspace.toggle_panel_focus::<JetBrainsGitDock>(window, cx);
     });
 
-    if let Some(window) = window {
+    if let Some(window) = window
+        && workspace.panel::<JetBrainsGitDock>(cx).is_none()
+    {
         let git_store = workspace.project().read(cx).git_store().clone();
         let dock = cx.new(|cx| JetBrainsGitDock::new(workspace.weak_handle(), git_store, window, cx));
         workspace.add_panel(dock, window, cx);
