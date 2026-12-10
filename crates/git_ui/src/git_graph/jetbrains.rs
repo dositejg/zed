@@ -36,7 +36,18 @@ use workspace::{
 
 const DEFAULT_DOCK_HEIGHT: Pixels = px(320.);
 const DEFAULT_BRANCH_PANE_WIDTH: Pixels = px(220.);
+const MIN_BRANCH_PANE_WIDTH: Pixels = px(160.);
+const MIN_DETAILS_PANE_WIDTH: Pixels = px(260.);
+const MIN_LOG_TABLE_WIDTH: Pixels = px(200.);
 const DEFAULT_DETAILS_PANE_RATIO: f32 = 0.66;
+
+struct DraggedBranchPaneHandle;
+
+fn clamp_branch_pane_width(desired: Pixels, container_width: Pixels) -> Pixels {
+    let max_width = (container_width - MIN_DETAILS_PANE_WIDTH - MIN_LOG_TABLE_WIDTH)
+        .max(MIN_BRANCH_PANE_WIDTH);
+    desired.clamp(MIN_BRANCH_PANE_WIDTH, max_width)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DateFilter {
@@ -126,6 +137,7 @@ pub(crate) struct JetBrainsGraphState {
     pub(crate) paths_menu_handle: PopoverMenuHandle<ContextMenu>,
     pub(crate) sort_menu_handle: PopoverMenuHandle<ContextMenu>,
     pub(super) details_split_state: Entity<SplitState>,
+    branch_pane_width: Pixels,
     branch_pane_cache: Option<BranchPaneCache>,
     changed_files_cache: Option<ChangedFilesCache>,
 }
@@ -233,6 +245,7 @@ impl JetBrainsGraphState {
             paths_menu_handle: PopoverMenuHandle::default(),
             sort_menu_handle: PopoverMenuHandle::default(),
             details_split_state,
+            branch_pane_width: DEFAULT_BRANCH_PANE_WIDTH,
             branch_pane_cache: None,
             changed_files_cache: None,
         }
@@ -1836,6 +1849,37 @@ impl GitGraph {
         ))
     }
 
+    fn render_jetbrains_branch_pane_resize_handle(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("jetbrains-branches-pane-resize-container")
+            .relative()
+            .h_full()
+            .flex_shrink_0()
+            .w(px(1.))
+            .bg(cx.theme().colors().border)
+            .child(
+                div()
+                    .id("jetbrains-branches-pane-resize-handle")
+                    .absolute()
+                    .left(px(-RESIZE_HANDLE_WIDTH / 2.0))
+                    .w(px(RESIZE_HANDLE_WIDTH))
+                    .h_full()
+                    .cursor_col_resize()
+                    .block_mouse_except_scroll()
+                    .on_click(cx.listener(|this, event: &ClickEvent, _window, cx| {
+                        if event.click_count() >= 2
+                            && let Some(jb) = this.jetbrains.as_mut()
+                        {
+                            jb.branch_pane_width = DEFAULT_BRANCH_PANE_WIDTH;
+                            cx.notify();
+                        }
+                        cx.stop_propagation();
+                    }))
+                    .on_drag(DraggedBranchPaneHandle, |_, _, _, cx| cx.new(|_| Empty)),
+            )
+            .into_any_element()
+    }
+
     fn render_jetbrains_branches_pane(
         &mut self,
         cx: &mut Context<Self>,
@@ -1849,6 +1893,7 @@ impl GitGraph {
         let expanded_folders = jb.expanded_branch_folders.clone();
         let branch_filter_editor = jb.branch_filter_editor.clone();
         let branches_scroll_handle = jb.branches_scroll_handle.clone();
+        let branch_pane_width = jb.branch_pane_width;
 
         let head_branch = self
             .get_repository(cx)
@@ -1872,11 +1917,9 @@ impl GitGraph {
 
         v_flex()
             .id("jetbrains-branches-pane")
-            .w(DEFAULT_BRANCH_PANE_WIDTH)
-            .min_w(px(160.))
+            .w(branch_pane_width)
+            .min_w(MIN_BRANCH_PANE_WIDTH)
             .h_full()
-            .border_r_1()
-            .border_color(cx.theme().colors().border)
             .bg(cx.theme().colors().panel_background)
             .child(
                 div()
@@ -3469,8 +3512,24 @@ impl GitGraph {
             .child(
                 h_flex()
                     .size_full()
+                    .on_drag_move::<DraggedBranchPaneHandle>(cx.listener(
+                        |this, event: &DragMoveEvent<DraggedBranchPaneHandle>, _window, cx| {
+                            let Some(jb) = this.jetbrains.as_mut() else {
+                                return;
+                            };
+                            jb.branch_pane_width = clamp_branch_pane_width(
+                                event.event.position.x - event.bounds.left(),
+                                event.bounds.size.width,
+                            );
+                            cx.notify();
+                        },
+                    ))
+                    // Registering a drop target ends the drag here; the width was
+                    // already applied while dragging.
+                    .on_drop::<DraggedBranchPaneHandle>(|_, _, _| {})
                     .when(show_branches, |this| {
                         this.child(self.render_jetbrains_branches_pane(cx))
+                            .child(self.render_jetbrains_branch_pane_resize_handle(cx))
                     })
                     .child(
                         v_flex()
@@ -3489,7 +3548,7 @@ impl GitGraph {
                     .child(
                         div()
                             .h_full()
-                            .min_w(px(260.))
+                            .min_w(MIN_DETAILS_PANE_WIDTH)
                             .flex_basis(DefiniteLength::Fraction(right_ratio))
                             .child(self.render_jetbrains_right_pane(window, cx)),
                     ),
@@ -3747,6 +3806,14 @@ mod tests {
                     .unwrap();
             });
         });
+    }
+
+    #[test]
+    fn test_jetbrains_branch_pane_width_clamp() {
+        assert_eq!(clamp_branch_pane_width(px(300.), px(1200.)), px(300.));
+        assert_eq!(clamp_branch_pane_width(px(50.), px(1200.)), MIN_BRANCH_PANE_WIDTH);
+        assert_eq!(clamp_branch_pane_width(px(1100.), px(1200.)), px(740.));
+        assert_eq!(clamp_branch_pane_width(px(300.), px(400.)), MIN_BRANCH_PANE_WIDTH);
     }
 
     #[gpui::test]
