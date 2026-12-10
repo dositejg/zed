@@ -40,13 +40,34 @@ const MIN_BRANCH_PANE_WIDTH: Pixels = px(160.);
 const MIN_DETAILS_PANE_WIDTH: Pixels = px(260.);
 const MIN_LOG_TABLE_WIDTH: Pixels = px(200.);
 const DEFAULT_DETAILS_PANE_RATIO: f32 = 0.66;
+const DEFAULT_COMMIT_MESSAGE_PANE_RATIO: f32 = 0.5;
+const MIN_CHANGED_FILES_PANE_HEIGHT: Pixels = px(64.);
+const MIN_COMMIT_MESSAGE_PANE_HEIGHT: Pixels = px(72.);
 
 struct DraggedBranchPaneHandle;
+struct DraggedCommitMessagePaneHandle;
 
 fn clamp_branch_pane_width(desired: Pixels, container_width: Pixels) -> Pixels {
     let max_width = (container_width - MIN_DETAILS_PANE_WIDTH - MIN_LOG_TABLE_WIDTH)
         .max(MIN_BRANCH_PANE_WIDTH);
     desired.clamp(MIN_BRANCH_PANE_WIDTH, max_width)
+}
+
+fn clamp_commit_message_pane_ratio(
+    drag_y: Pixels,
+    container_top: Pixels,
+    container_height: Pixels,
+) -> f32 {
+    if container_height <= px(0.) {
+        return DEFAULT_COMMIT_MESSAGE_PANE_RATIO;
+    }
+    let desired_ratio = (container_top + container_height - drag_y) / container_height;
+    if !desired_ratio.is_finite() {
+        return DEFAULT_COMMIT_MESSAGE_PANE_RATIO;
+    }
+    let min_ratio = (MIN_COMMIT_MESSAGE_PANE_HEIGHT / container_height).clamp(0.1, 0.5);
+    let max_ratio = (1.0 - (MIN_CHANGED_FILES_PANE_HEIGHT / container_height)).clamp(min_ratio, 0.9);
+    desired_ratio.clamp(min_ratio, max_ratio)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -138,6 +159,7 @@ pub(crate) struct JetBrainsGraphState {
     pub(crate) sort_menu_handle: PopoverMenuHandle<ContextMenu>,
     pub(super) details_split_state: Entity<SplitState>,
     branch_pane_width: Pixels,
+    commit_message_pane_ratio: f32,
     branch_pane_cache: Option<BranchPaneCache>,
     changed_files_cache: Option<ChangedFilesCache>,
 }
@@ -246,6 +268,7 @@ impl JetBrainsGraphState {
             sort_menu_handle: PopoverMenuHandle::default(),
             details_split_state,
             branch_pane_width: DEFAULT_BRANCH_PANE_WIDTH,
+            commit_message_pane_ratio: DEFAULT_COMMIT_MESSAGE_PANE_RATIO,
             branch_pane_cache: None,
             changed_files_cache: None,
         }
@@ -2821,6 +2844,39 @@ impl GitGraph {
         }
     }
 
+    fn render_jetbrains_commit_message_resize_handle(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("jetbrains-commit-message-resize-container")
+            .relative()
+            .w_full()
+            .flex_shrink_0()
+            .h(px(1.))
+            .bg(cx.theme().colors().border)
+            .child(
+                div()
+                    .id("jetbrains-commit-message-resize-handle")
+                    .absolute()
+                    .top(px(-RESIZE_HANDLE_WIDTH / 2.0))
+                    .h(px(RESIZE_HANDLE_WIDTH))
+                    .w_full()
+                    .cursor_row_resize()
+                    .block_mouse_except_scroll()
+                    .on_click(cx.listener(|this, event: &ClickEvent, _window, cx| {
+                        if event.click_count() >= 2
+                            && let Some(jb) = this.jetbrains.as_mut()
+                        {
+                            jb.commit_message_pane_ratio = DEFAULT_COMMIT_MESSAGE_PANE_RATIO;
+                            cx.notify();
+                        }
+                        cx.stop_propagation();
+                    }))
+                    .on_drag(DraggedCommitMessagePaneHandle, |_, _, _, cx| {
+                        cx.new(|_| Empty)
+                    }),
+            )
+            .into_any_element()
+    }
+
     fn render_jetbrains_right_pane(
         &mut self,
         window: &mut Window,
@@ -2931,12 +2987,33 @@ impl GitGraph {
 
         let message_expanded =
             !self.commit_details_message_collapsed && self.selected_commit_message.is_some();
+        let commit_message_pane_ratio = self
+            .jetbrains
+            .as_ref()
+            .map(|jb| jb.commit_message_pane_ratio)
+            .unwrap_or(DEFAULT_COMMIT_MESSAGE_PANE_RATIO);
 
         v_flex()
             .id("jetbrains-right-pane")
             .size_full()
             .min_w_0()
             .bg(cx.theme().colors().editor_background)
+            .on_drag_move::<DraggedCommitMessagePaneHandle>(cx.listener(
+                |this, event: &DragMoveEvent<DraggedCommitMessagePaneHandle>, _window, cx| {
+                    let Some(jb) = this.jetbrains.as_mut() else {
+                        return;
+                    };
+                    jb.commit_message_pane_ratio = clamp_commit_message_pane_ratio(
+                        event.event.position.y,
+                        event.bounds.top(),
+                        event.bounds.size.height,
+                    );
+                    cx.notify();
+                },
+            ))
+            // Registering a drop target ends the drag here; the ratio was
+            // already applied while dragging.
+            .on_drop::<DraggedCommitMessagePaneHandle>(|_, _, _| {})
             .child(
                 v_flex()
                     .flex_1()
@@ -3100,10 +3177,17 @@ impl GitGraph {
                             }),
                     ),
             )
-            .child(Divider::horizontal())
+            .child(if message_expanded {
+                self.render_jetbrains_commit_message_resize_handle(cx)
+            } else {
+                Divider::horizontal().into_any_element()
+            })
             .child(
                 v_flex()
-                    .when(message_expanded, |this| this.flex_1().min_h_0())
+                    .when(message_expanded, |this| {
+                        this.flex_basis(DefiniteLength::Fraction(commit_message_pane_ratio))
+                            .min_h_0()
+                    })
                     .when(!message_expanded, |this| this.flex_none())
                     .min_w_0()
                     .overflow_hidden()
@@ -3816,6 +3900,27 @@ mod tests {
         assert_eq!(clamp_branch_pane_width(px(300.), px(400.)), MIN_BRANCH_PANE_WIDTH);
     }
 
+    #[test]
+    fn test_jetbrains_commit_message_pane_ratio_clamp() {
+        assert!((clamp_commit_message_pane_ratio(px(260.), px(100.), px(320.)) - 0.5).abs() < 1e-5);
+        // Dragging near the bottom clamps to MIN_COMMIT_MESSAGE_PANE_HEIGHT / height (72 / 320 = 0.225).
+        assert!(
+            (clamp_commit_message_pane_ratio(px(410.), px(100.), px(320.)) - 0.225).abs() < 1e-5
+        );
+        // Dragging near the top clamps to 1 - MIN_CHANGED_FILES_PANE_HEIGHT / height (1 - 64 / 320 = 0.8).
+        assert!((clamp_commit_message_pane_ratio(px(110.), px(100.), px(320.)) - 0.8).abs() < 1e-5);
+        // On a tall container, clamps to the [0.1, 0.9] ratio floor/ceiling.
+        assert!((clamp_commit_message_pane_ratio(px(1090.), px(100.), px(1000.)) - 0.1).abs() < 1e-5);
+        assert!((clamp_commit_message_pane_ratio(px(110.), px(100.), px(1000.)) - 0.9).abs() < 1e-5);
+        // On a very short container where mins exceed height, clamps cleanly without panicking.
+        assert!((clamp_commit_message_pane_ratio(px(150.), px(100.), px(100.)) - 0.5).abs() < 1e-5);
+        // Zero or negative container height falls back to default ratio.
+        assert_eq!(
+            clamp_commit_message_pane_ratio(px(150.), px(100.), px(0.)),
+            DEFAULT_COMMIT_MESSAGE_PANE_RATIO
+        );
+    }
+
     #[gpui::test]
     async fn test_jetbrains_git_dock_visibility_by_layout_setting(cx: &mut TestAppContext) {
         init_test(cx);
@@ -4361,5 +4466,162 @@ mod tests {
                 );
             });
         });
+    }
+
+    #[gpui::test]
+    async fn test_jetbrains_commit_message_pane_vertical_resize_layout(cx: &mut TestAppContext) {
+        init_test(cx);
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(
+            path!("/project"),
+            serde_json::json!({
+                ".git": {},
+                "file.txt": "hello\n",
+            }),
+        )
+        .await;
+        let project = Project::test(fs.clone(), [path!("/project").as_ref()], cx).await;
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::test_new(project.clone(), window, cx));
+        let git_store = project.read_with(cx, |project, _| project.git_store().clone());
+        let repo = git_store
+            .read_with(cx, |store, _| store.active_repository())
+            .expect("repository should exist");
+        let repo_id = repo.read_with(cx, |repo, _| repo.id);
+
+        let sha = Oid::from_bytes(&[7u8; 20]).expect("valid test oid");
+        let long_message: SharedString = (0..20)
+            .map(|i| format!("Commit message line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into();
+
+        fs.set_commit_data(
+            Path::new(path!("/project/.git")),
+            [(
+                CommitData {
+                    sha,
+                    parents: SmallVec::new(),
+                    subject: "feat: resizable commit message".into(),
+                    message: long_message.clone(),
+                    author_name: "Alice".into(),
+                    author_email: "alice@example.com".into(),
+                    commit_timestamp: 1_700_000_000,
+                },
+                false,
+            )],
+        );
+
+        let graph = cx.update(|window, cx| {
+            cx.new(|cx| {
+                let mut graph = GitGraph::new_jetbrains(
+                    repo_id,
+                    git_store.clone(),
+                    workspace.downgrade(),
+                    Some(LogSource::All),
+                    true,
+                    window,
+                    cx,
+                );
+                graph.graph_data.add_commits(&[Arc::new(InitialGraphCommitData {
+                    sha,
+                    parents: SmallVec::new(),
+                    ref_names: vec!["main".into()],
+                })]);
+                graph.selected_entry_idx = Some(0);
+                graph.set_selected_commit_message(cx, sha, long_message);
+                graph.selected_commit_diff = Some(Rc::new(CommitDiff {
+                    files: vec![CommitFile {
+                        path: RepoPath::new("file.txt").expect("valid repo path"),
+                        old_text: Some("hello\n".into()),
+                        new_text: Some("hello world\n".into()),
+                        is_binary: false,
+                    }],
+                    is_shallow_boundary: false,
+                }));
+                graph.selected_commit_diff_stats = Some((1, 1));
+                graph
+            })
+        });
+
+        let draw_and_measure = |cx: &mut gpui::VisualTestContext| {
+            cx.draw(
+                gpui::point(px(0.), px(0.)),
+                gpui::size(px(1200.), px(400.)),
+                |_, _| graph.clone().into_any_element(),
+            );
+            cx.run_until_parked();
+            graph.read_with(&*cx, |graph, _| {
+                let message_bounds = graph
+                    .selected_commit_message
+                    .as_ref()
+                    .expect("selected commit message should exist")
+                    .scroll_handle
+                    .bounds();
+                let files_bounds = graph
+                    .changed_files_scroll_handle
+                    .0
+                    .borrow()
+                    .base_handle
+                    .bounds();
+                (files_bounds, message_bounds)
+            })
+        };
+
+        let (default_files, default_message) = draw_and_measure(cx);
+        assert!(
+            default_files.size.height > px(0.) && default_message.size.height > px(0.),
+            "both panes should have positive height at default split: files={default_files:?}, message={default_message:?}"
+        );
+        assert!(
+            default_files.bottom() <= default_message.top(),
+            "changed files pane {default_files:?} should sit above commit message pane {default_message:?}"
+        );
+
+        graph.update(cx, |graph, cx| {
+            graph
+                .jetbrains
+                .as_mut()
+                .expect("jetbrains state should exist")
+                .commit_message_pane_ratio = 0.75;
+            cx.notify();
+        });
+        let (shrunk_files, grown_message) = draw_and_measure(cx);
+        assert!(
+            grown_message.size.height > default_message.size.height,
+            "increasing ratio should grow message pane: {grown_message:?} vs {default_message:?}"
+        );
+        assert!(
+            shrunk_files.size.height < default_files.size.height,
+            "increasing ratio should shrink changed files pane: {shrunk_files:?} vs {default_files:?}"
+        );
+
+        graph.update(cx, |graph, cx| {
+            graph
+                .jetbrains
+                .as_mut()
+                .expect("jetbrains state should exist")
+                .commit_message_pane_ratio = 0.25;
+            cx.notify();
+        });
+        let (grown_files, shrunk_message) = draw_and_measure(cx);
+        assert!(
+            shrunk_message.size.height < default_message.size.height,
+            "decreasing ratio should shrink message pane: {shrunk_message:?} vs {default_message:?}"
+        );
+        assert!(
+            grown_files.size.height > default_files.size.height,
+            "decreasing ratio should grow changed files pane: {grown_files:?} vs {default_files:?}"
+        );
+
+        graph.update(cx, |graph, cx| {
+            graph.commit_details_message_collapsed = true;
+            cx.notify();
+        });
+        let (collapsed_files, _) = draw_and_measure(cx);
+        assert!(
+            collapsed_files.size.height > grown_files.size.height,
+            "collapsing commit message should expand changed files pane: {collapsed_files:?} vs {grown_files:?}"
+        );
     }
 }
